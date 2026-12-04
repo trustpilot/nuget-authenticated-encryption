@@ -1,7 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <VersionPrefix>2.0.0</VersionPrefix>
     <TargetFrameworks>net45;netstandard1.4</TargetFrameworks>
     <AssemblyName>AuthenticatedEncryption</AssemblyName>
     <PackageId>AuthenticatedEncryption</PackageId>

@@ -1,11 +1,14 @@
 # Authenticated Encryption
 
+> [!WARNING]
+> **This library is frozen, and AppVeyor is going away.**
+>
+> This repository isn't actively maintained. Its last change was in 2020. Consumers use the versions that are already published (latest: **2.0.0** on nuget.org), and there are no plans for new releases.
+>
+> It used to be built and published by AppVeyor, which Trustpilot is retiring. It now builds with GitHub Actions instead (`.github/workflows/pushes.yaml`), so a new version can still be released if a change is ever needed: merging a `fix:` or `feat:` commit to `master` publishes a new version of `AuthenticatedEncryption`. Publishing to nuget.org also needs a `NUGET_ORG_API_KEY` repository secret, with an API key that can push the `AuthenticatedEncryption` package. Until it's set, the workflow builds and tests but doesn't publish.
+
 This library combines the .NET built-in AES and HMAC algorithms to provide an easy-to-use interface for doing authenticated encryption.
 The library is based on this Gist by James Tuley: https://gist.github.com/jbtule/4336842, but modified slightly to only support the key based versions. Also it does not use the GCM version currently, so there are no external dependencies.
-
-## Build Status
-
-[![Build status](https://ci.appveyor.com/api/projects/status/du8bm82f1ru6ja3n?svg=true)](https://ci.appveyor.com/project/TrustpilotAppVeyor/nuget-authenticated-encryption)
 
 ## Installation
 
