@@ -1,0 +1,84 @@
+name: determinenextsemanticreleaseversion
+description: |-
+  An action that makes use of the semantic-release library to determine the next semantic version number based on the commit history of a GitHub repository.
+  It analyzes the commit messages and generates a new version number according to semantic versioning rules or if no previous relese is found, it will use the provided start_at_version.
+
+  ### Usage:
+
+  ```yaml
+  - uses: determinenextsemanticreleaseversion
+    with:
+      start_at_version: 'some X.Y.Z version that fits your needs'
+  ```
+author: "Trustpilot"
+inputs:
+  start_at_version:
+    description: >-
+      If no previos version can be determined, then this property is required.
+    required: false
+outputs:
+  version:
+    description: >-
+      - the `X.Y.Z` version determined by semantic-release plugin
+      - `''` if no releasable changes
+      - `<start_at_version>` if no previous version found
+    value: ${{ steps.set-outputs.outputs.version }}
+  isReleasable:
+    description: >-
+      A boolean indicating wether the determined version is releasable or not. This will be set to false if no releasable changes (commits) are found.
+    value: ${{ steps.set-outputs.outputs.isReleasable }}
+runs:
+  using: "composite"
+  steps:
+    - name: Create a unique temporary directory
+      id: createtempdir
+      run: |
+        echo "Create a unique temporary directory"
+        while true; do
+          TEMP_DIR="nextreleaseaction_$(uuidgen | tr '[:upper:]' '[:lower:]' | tr -d '-')"
+          if [[ ! -e "$TEMP_DIR" ]]; then
+            mkdir -p "$TEMP_DIR"
+            echo "$TEMP_DIR" >> $GITHUB_PATH
+            echo "temp_dir=$TEMP_DIR" >> $GITHUB_OUTPUT
+            break
+          fi
+        done
+      shell: bash
+
+    - name: Create .releaserc.json
+      id: create-releaserc
+      run: |
+        echo "Create .releaserc.json"
+        echo '{
+          "preset": "conventionalcommits",
+          "branches": ["main", "master"],
+          "plugins": ["@semantic-release/commit-analyzer"]
+        }' > ${{ steps.createtempdir.outputs.temp_dir }}/.releaserc.json
+      shell: bash
+
+    - name: Release
+      id: release
+      uses: cycjimmy/semantic-release-action@v4.2.0
+      with:
+        semantic_version: 24
+        dry_run: true
+        extra_plugins: |
+          conventional-changelog-conventionalcommits@6
+        working_directory: ${{ steps.createtempdir.outputs.temp_dir }}
+
+    - name: Set action outputs
+      id: set-outputs
+      run: |
+        echo "Set action outputs"
+        echo "isReleasable=${{ steps.release.outputs.new_release_published || 'false' }}" >> $GITHUB_OUTPUT
+        if [[ "${{ steps.release.outputs.new_release_version }}" == "1.0.0" ]]; then
+          if [[ -z "${{ inputs.start_at_version }}" ]]; then
+            echo "Error: No previous release found. Please provide a start_at_version input, e.g. 1.0.0, or create a tag in the repo, e.g. v1.0.0" >&2
+            exit 1
+          fi
+
+          echo "version=${{ inputs.start_at_version }}" >> $GITHUB_OUTPUT
+        else
+          echo "version=${{ steps.release.outputs.new_release_version }}" >> $GITHUB_OUTPUT
+        fi
+      shell: bash

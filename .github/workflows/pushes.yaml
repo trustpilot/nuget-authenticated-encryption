@@ -1,0 +1,139 @@
+name: CI/CD Pipeline
+
+# Replaces the former AppVeyor build (appveyor.yml).
+# - Pull requests: validate commit messages, build and run unit tests.
+# - Push to master: build, test and, if the conventional commits since the last release
+#   warrant it, pack and publish AuthenticatedEncryption to nuget.org
+#   and tag the release (vX.Y.Z).
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: write # push release tags
+
+env:
+  CONFIGURATION: Release
+  NUGET_FEED: https://api.nuget.org/v3/index.json
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # semantic-release and commitlint need the full history
+
+      - name: Setup Node.js
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate commit messages
+        if: github.event_name == 'pull_request'
+        run: |
+          npm install --no-save @commitlint/cli @commitlint/config-conventional
+          if ! npx commitlint --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}" --verbose; then
+            echo "This project uses semantic release and commit messages must follow the conventional commit format (https://www.conventionalcommits.org)."
+            exit 1
+          fi
+        shell: bash
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      # All dependencies come from nuget.org, so no GitHub Packages source is needed for restore.
+      - name: Restore
+        run: dotnet restore AuthenticatedEncryption.sln
+
+      - name: Build
+        run: dotnet build AuthenticatedEncryption.sln --configuration "$CONFIGURATION" --no-restore
+
+      - name: Run unit tests
+        run: dotnet test AuthenticatedEncryption.Tests/AuthenticatedEncryption.Tests.csproj --configuration "$CONFIGURATION" --no-build
+
+      - name: Determine next semantic release version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        id: nextversion
+        uses: ./.github/actions/determinenextsemanticversion/
+        with:
+          # AppVeyor published up to 2.0.0 (to nuget.org) and never created git tags.
+          # Used only for the first release; afterwards versions derive from vX.Y.Z tags.
+          start_at_version: "2.1.0"
+
+      - name: Show next version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: |
+          echo "isReleasable: ${{ steps.nextversion.outputs.isReleasable }}"
+          echo "version:      ${{ steps.nextversion.outputs.version }}"
+
+      # Publishing to nuget.org needs an API key that owns the AuthenticatedEncryption package.
+      # Until the NUGET_ORG_API_KEY secret exists, a releasable push builds and tests, but doesn't pack, publish or tag.
+      - name: Check for the nuget.org API key
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.nextversion.outputs.isReleasable == 'true'
+        id: nugetkey
+        env:
+          NUGET_ORG_API_KEY: ${{ secrets.NUGET_ORG_API_KEY }}
+        run: |
+          if [ -n "$NUGET_ORG_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::NUGET_ORG_API_KEY is not set, so this release is not published."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pack
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.nextversion.outputs.isReleasable == 'true' && steps.nugetkey.outputs.present == 'true'
+        env:
+          VERSION: ${{ steps.nextversion.outputs.version }}
+        run: |
+          dotnet pack AuthenticatedEncryption/AuthenticatedEncryption.csproj \
+            --configuration "$CONFIGURATION" \
+            --output ./artifacts \
+            /p:Version="$VERSION" \
+            /p:PackageVersion="$VERSION"
+
+      - name: Upload package artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.nextversion.outputs.isReleasable == 'true' && steps.nugetkey.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nupkg
+          path: ./artifacts/*.nupkg
+
+      - name: Publish to nuget.org
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.nextversion.outputs.isReleasable == 'true' && steps.nugetkey.outputs.present == 'true'
+        env:
+          # Org-owned nuget.org API key for the AuthenticatedEncryption package.
+          NUGET_ORG_API_KEY: ${{ secrets.NUGET_ORG_API_KEY }}
+        run: |
+          dotnet nuget push "./artifacts/*.nupkg" \
+            --source "$NUGET_FEED" \
+            --api-key "$NUGET_ORG_API_KEY"
+
+      - name: Create release tag
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.nextversion.outputs.isReleasable == 'true' && steps.nugetkey.outputs.present == 'true'
+        env:
+          VERSION: ${{ steps.nextversion.outputs.version }}
+        run: |
+          git config user.email "actions@github.com"
+          git config user.name "GitHub Actions"
+          git tag -a "v$VERSION" -m "Release version $VERSION"
+          git push origin "v$VERSION"
